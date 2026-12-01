@@ -95,3 +95,22 @@ Chỉ thu thập thông tin cần thiết, xin phụ huynh đồng ý, và tìm 
 
 Học sinh được làm lại bài tập nhiều lần và biết câu nào đúng/sai, nên sao chỉ mang tính khuyến khích,
 không dùng làm điểm chính thức (điểm tổng kết vẫn tính từ bài tập và kiểm tra).
+
+## Nâng cấp lên Version 4 (nhiều giáo viên)
+1. Tải bản sao lưu (**Cài đặt & dữ liệu**).
+2. Chạy **toàn bộ** `supabase/schema.sql` bản mới trong SQL Editor. Giáo viên có tài khoản tạo sớm nhất thành **quản trị**.
+3. Kiểm tra: `select u.email, t.role from teachers t join auth.users u on u.id = t.user_id;`
+   Sai người thì dùng `supabase/add-teacher.sql`.
+4. Tải mã mới lên GitHub (gói không chứa `config.js`).
+5. Đăng nhập quản trị → **Giáo viên** → phân công lớp. Giáo viên cũ chưa được phân công sẽ không thấy lớp nào.
+
+**Không chạy lại `schema.sql` bản cũ**: bản cũ trả lại toàn quyền cho mọi giáo viên.
+
+| Việc | Quản trị | Giáo viên |
+|---|---|---|
+| Tạo / xóa lớp, phân công, khôi phục dữ liệu | Có | Không |
+| Học sinh, PIN, bài tập, kiểm tra, điểm | Mọi lớp | Lớp được giao |
+| Bài giảng, học liệu | Sửa tất cả | Xem tất cả, sửa của mình; giao bài giảng cho lớp mình |
+| Thông báo chung | Đăng, sửa | Chỉ đọc |
+
+Mã học sinh là duy nhất toàn hệ thống. Học sinh xem học liệu theo khối, không phân biệt giáo viên đăng.

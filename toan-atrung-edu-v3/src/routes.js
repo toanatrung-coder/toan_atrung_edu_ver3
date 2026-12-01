@@ -1,3 +1,4 @@
+import { teachersPage } from './features/teachers.js';
 import { dashboardPage } from './features/dashboard.js';
 import { classesPage, classDetailPage } from './features/classes.js';
 import { studentsPage, studentDetailPage } from './features/students.js';
@@ -31,5 +32,6 @@ export const routes = [
   { path: 'exams/:id/review/:studentId', title: 'Bài làm', page: examReviewPage },
   { path: 'results', title: 'Kết quả học tập', page: resultsPage, nav: '📊' },
   { path: 'notifications', title: 'Thông báo', page: notificationsPage, nav: '🔔' },
+  { path: 'teachers', title: 'Giáo viên', page: teachersPage, nav: '🧑‍🏫', adminOnly: true, cloudOnly: true },
   { path: 'settings', title: 'Cài đặt & dữ liệu', page: settingsPage, nav: '⚙️' },
 ];

@@ -1,5 +1,6 @@
 import { html } from '../core/html.js';
-import { db } from '../data/db.js';
+import { db, client } from '../data/db.js';
+import { me, canEdit } from '../data/session.js';
 import { newId } from '../data/storageAdapter.js';
 import { removeLesson } from '../domain/relations.js';
 import { matches, formatDate, toISODate } from '../domain/format.js';
@@ -7,7 +8,7 @@ import { sectionsOf, sortLessons, lessonsOfClass, lessonStatus, gradeSection } f
 import { badge, empty, table, options, bindActions, formModal, confirmDialog, toast } from '../ui/components.js';
 import { lessonPlayer } from '../ui/learning.js';
 import { mediaFor } from '../domain/media.js';
-import { gradeOptions, classOptions, classMap } from './shared.js';
+import { gradeOptions, classOptions, classMap, requireClasses } from './shared.js';
 
 const STATUS = { draft: ['Bản nháp', 'warning'], published: ['Đã xuất bản', 'success'] };
 const LETTERS = ['A', 'B', 'C', 'D'];
@@ -29,7 +30,9 @@ async function editLesson(current, done) {
       ...(current && !current.sections?.length ? [{ name: 'content', label: 'Nội dung', type: 'textarea', rows: 8, full: true }] : []),
     ],
     onSubmit: async (data) => {
-      const row = { ...data, updatedAt: toISODate() };
+      // Giữ nguyên lớp của giáo viên khác (không hiện trong danh sách chọn).
+      const hidden = (current?.classIds ?? []).filter((id) => !classes.some((c) => c.id === id));
+      const row = { ...data, classIds: [...data.classIds, ...hidden], updatedAt: toISODate() };
       const saved = current ? await db.update('lessons', current.id, row) : await db.create('lessons', { content: '', sections: [], ...row });
       toast('Đã lưu buổi học.');
       done(saved);
@@ -87,6 +90,21 @@ function editQuestion(lessonId, section, question, refresh) {
   });
 }
 
+async function assignMine(lesson, refresh) {
+  const classes = await db.list('classes');
+  requireClasses(classes);
+  formModal({
+    title: `Giao "${lesson.title}" cho lớp của bạn`,
+    values: { classIds: lesson.classIds },
+    fields: [{ name: 'classIds', label: 'Lớp', type: 'checkboxes', options: classOptions(classes), full: true }],
+    onSubmit: async (data) => {
+      await client.rpc('assign_lesson', { p_lesson: lesson.id, p_class_ids: data.classIds });
+      toast('Đã cập nhật lớp được học.');
+      refresh();
+    },
+  });
+}
+
 const remove = async (id) => {
   if (!(await confirmDialog('Xóa buổi học này và tiến độ của học sinh?'))) return false;
   await removeLesson(db, id);
@@ -114,7 +132,8 @@ export async function lessonsPage(view, { refresh }) {
         <h3>${l.title}</h3>
         <div class="muted">${l.chapter} · ${sectionsOf(l).length} phần · Cập nhật ${formatDate(l.updatedAt)}</div>
         <div class="muted">Lớp: ${l.classIds.map((id) => names.get(id)).filter(Boolean).join(', ') || 'chưa giao'}</div>
-        <div class="actions"><a class="btn sm primary" href="#/lessons/${l.id}">Soạn nội dung</a><button class="btn sm" data-action="edit" data-id="${l.id}">Sửa</button><button class="btn sm danger" data-action="del" data-id="${l.id}">Xóa</button></div>
+        <div class="actions">${canEdit(l) ? html`<a class="btn sm primary" href="#/lessons/${l.id}">Soạn nội dung</a><button class="btn sm" data-action="edit" data-id="${l.id}">Sửa</button><button class="btn sm danger" data-action="del" data-id="${l.id}">Xóa</button>`
+          : html`<a class="btn sm primary" href="#/lessons/${l.id}/preview">Xem</a><button class="btn sm" data-action="assign" data-id="${l.id}">Giao cho lớp tôi</button>`}</div>
       </article>`)}</div>` : empty('Không có buổi học phù hợp.'));
   };
   view.querySelector('#q').addEventListener('input', draw);
@@ -124,12 +143,14 @@ export async function lessonsPage(view, { refresh }) {
     add: () => editLesson(null, (saved) => { location.hash = `#/lessons/${saved.id}`; }),
     edit: (id) => editLesson(lessons.find((l) => l.id === id), refresh),
     del: async (id) => { if (await remove(id)) refresh(); },
+    assign: (id) => assignMine(lessons.find((x) => x.id === id), refresh),
   });
 }
 
 export async function lessonDetailPage(view, { params, refresh }) {
   const l = await db.get('lessons', params.id);
   if (!l) { view.innerHTML = String(empty('Không tìm thấy buổi học.')); return; }
+  if (!canEdit(l)) { location.replace(`#/lessons/${l.id}/preview`); return; }
   const sections = l.sections ?? [];
   view.innerHTML = String(html`
     <div class="toolbar"><a class="btn" href="#/lessons">← Bài giảng</a><span class="spacer"></span><button class="btn" data-action="edit">Sửa buổi học</button><a class="btn primary" href="#/lessons/${l.id}/preview">Xem thử như học sinh</a></div>
@@ -177,7 +198,7 @@ export async function lessonPreviewPage(view, { params }) {
   const section = lesson && sectionsOf(lesson).find((s) => s.id === params.sectionId);
   lessonPlayer(view, {
     lessons: lesson ? [lesson] : [], lessonId: params.id, sectionId: section?.id, rows: [], preview: true,
-    backHref: `#/lessons/${params.id}`,
+    backHref: lesson && canEdit(lesson) ? `#/lessons/${params.id}` : '#/lessons',
     submit: async (sectionId, answers) => gradeSection(sectionsOf(lesson).find((s) => s.id === sectionId).questions ?? [], answers),
   });
 }

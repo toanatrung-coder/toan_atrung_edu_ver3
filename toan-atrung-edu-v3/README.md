@@ -1,4 +1,4 @@
-# TOÁN A.TRUNG EDU — Version 3
+# TOÁN A.TRUNG EDU — Version 4
 
 Hai chế độ, chọn bằng tệp `config.js`:
 - **Demo** (để trống): dữ liệu trên từng máy, không đăng nhập.

@@ -1,4 +1,4 @@
--- TOÁN A.TRUNG EDU v3 — dán toàn bộ tệp này vào Supabase > SQL Editor rồi bấm Run.
+-- TOÁN A.TRUNG EDU v4 — dán toàn bộ tệp này vào Supabase > SQL Editor rồi bấm Run.
 -- Chạy lại nhiều lần được, không làm mất dữ liệu.
 create extension if not exists pgcrypto with schema extensions;
 
@@ -91,6 +91,22 @@ create table if not exists public."lessonProgress" (
   unique ("lessonId", "studentId", "sectionId")
 );
 
+-- v4: quản trị + giáo viên theo lớp
+alter table public.teachers add column if not exists role text not null default 'teacher' check (role in ('admin', 'teacher'));
+alter table public.teachers add column if not exists name text not null default '';
+alter table public.teachers add column if not exists created_at timestamptz not null default now();
+create table if not exists public.class_teachers (
+  user_id uuid not null references public.teachers(user_id) on delete cascade,
+  class_id text not null references public.classes(id) on delete cascade,
+  primary key (user_id, class_id)
+);
+alter table public.lessons add column if not exists "ownerId" uuid default auth.uid();
+alter table public.materials add column if not exists "ownerId" uuid default auth.uid();
+-- Chưa có quản trị: chọn giáo viên có tài khoản được tạo SỚM NHẤT.
+update public.teachers set role = 'admin'
+ where not exists (select 1 from public.teachers where role = 'admin')
+   and user_id = (select t.user_id from public.teachers t join auth.users u on u.id = t.user_id order by u.created_at, u.id limit 1);
+
 ------------------------------------------------------------------ Phân quyền
 create or replace function public.is_teacher() returns boolean
 language sql stable security definer set search_path = '' as $$
@@ -103,26 +119,101 @@ language sql stable security definer set search_path = '' as $$
   where l.user_id = auth.uid() and s.status = 'active'
 $$;
 
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.teachers where user_id = auth.uid() and role = 'admin')
+$$;
+create or replace function public.my_class(p_class text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select public.is_admin() or exists (select 1 from public.class_teachers where user_id = auth.uid() and class_id = p_class)
+$$;
+create or replace function public.my_student(p_student text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select public.is_admin() or exists (select 1 from public.students s where s.id = p_student and public.my_class(s."classId"))
+$$;
+create or replace function public.my_assignment(p_id text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select public.is_admin() or exists (select 1 from public.assignments a where a.id = p_id and public.my_class(a."classId"))
+$$;
+create or replace function public.my_exam(p_id text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select public.is_admin() or exists (select 1 from public.exams e where e.id = p_id and public.my_class(e."classId"))
+$$;
+
 -- Học sinh KHÔNG được đọc/ghi thẳng bảng nào; mọi thứ đi qua các hàm bên dưới.
 do $$
-declare t text;
+declare t text; p record;
 begin
-  foreach t in array array['teachers','classes','students','student_secrets','student_links','lessons','materials','assignments','submissions','exams','examResults','notifications','lessonProgress'] loop
+  foreach t in array array['teachers','class_teachers','classes','students','student_secrets','student_links','lessons','materials','assignments','submissions','exams','examResults','notifications','lessonProgress'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
-    execute format('drop policy if exists teacher_all on public.%I', t);
-    if t not in ('teachers','student_secrets','student_links') then
+    for p in select policyname from pg_policies where schemaname = 'public' and tablename = t loop
+      execute format('drop policy %I on public.%I', p.policyname, t);
+    end loop;
+    if t not in ('teachers','class_teachers','student_secrets','student_links') then
       execute format('grant select, insert, update, delete on public.%I to authenticated', t);
-      execute format('create policy teacher_all on public.%I for all to authenticated using (public.is_teacher()) with check (public.is_teacher())', t);
     end if;
   end loop;
 end $$;
+
+-- Lớp: giáo viên thấy và sửa lớp được giao; chỉ quản trị tạo / xóa.
+create policy read on public.classes for select to authenticated using (public.my_class(id));
+create policy add on public.classes for insert to authenticated with check (public.is_admin());
+create policy edit on public.classes for update to authenticated using (public.my_class(id)) with check (public.my_class(id));
+create policy del on public.classes for delete to authenticated using (public.is_admin());
+
+create policy mine on public.students for all to authenticated using (public.my_class("classId")) with check (public.my_class("classId"));
+create policy mine on public.assignments for all to authenticated using (public.my_class("classId")) with check (public.my_class("classId"));
+create policy mine on public.exams for all to authenticated using (public.my_class("classId")) with check (public.my_class("classId"));
+create policy mine on public.submissions for all to authenticated
+  using (public.my_assignment("assignmentId")) with check (public.my_assignment("assignmentId") and public.my_student("studentId"));
+create policy mine on public."examResults" for all to authenticated
+  using (public.my_exam("examId")) with check (public.my_exam("examId") and public.my_student("studentId"));
+create policy mine on public."lessonProgress" for all to authenticated using (public.my_student("studentId")) with check (public.my_student("studentId"));
+
+-- Thông báo chung: mọi giáo viên đọc, chỉ quản trị đăng / sửa.
+create policy read on public.notifications for select to authenticated using (public.is_teacher() and ("classId" = '' or public.my_class("classId")));
+create policy add on public.notifications for insert to authenticated with check (public.is_admin() or public.my_class("classId"));
+create policy edit on public.notifications for update to authenticated using (public.is_admin() or public.my_class("classId")) with check (public.is_admin() or public.my_class("classId"));
+create policy del on public.notifications for delete to authenticated using (public.is_admin() or public.my_class("classId"));
+
+-- Bài giảng, học liệu: dùng chung để xem; chỉ người tạo (còn là giáo viên) và quản trị sửa / xóa.
+do $$
+declare t text;
+begin
+  foreach t in array array['lessons','materials'] loop
+    execute format('create policy read on public.%I for select to authenticated using (public.is_teacher())', t);
+    execute format('create policy add on public.%I for insert to authenticated with check (public.is_admin() or (public.is_teacher() and "ownerId" = auth.uid()))', t);
+    execute format('create policy edit on public.%I for update to authenticated using (public.is_admin() or (public.is_teacher() and "ownerId" = auth.uid())) with check (public.is_admin() or (public.is_teacher() and "ownerId" = auth.uid()))', t);
+    execute format('create policy del on public.%I for delete to authenticated using (public.is_admin() or (public.is_teacher() and "ownerId" = auth.uid()))', t);
+  end loop;
+end $$;
+
+-- Giáo viên chỉ được thêm / bỏ LỚP CỦA MÌNH khỏi danh sách giao bài.
+create or replace function public.guard_lesson_classes() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare v_old jsonb := case when tg_op = 'UPDATE' then old."classIds" else '[]'::jsonb end;
+begin
+  if auth.uid() is null or public.is_admin() then return new; end if;
+  if exists (
+    select 1 from (
+      (select jsonb_array_elements_text(new."classIds") except select jsonb_array_elements_text(v_old))
+      union all
+      (select jsonb_array_elements_text(v_old) except select jsonb_array_elements_text(new."classIds"))
+    ) changed(id) where not public.my_class(changed.id)
+  ) then raise exception 'Bạn chỉ được giao bài cho lớp của mình.'; end if;
+  return new;
+end $$;
+drop trigger if exists guard_lesson_classes on public.lessons;
+create trigger guard_lesson_classes before insert or update on public.lessons for each row execute function public.guard_lesson_classes();
 
 ------------------------------------------------------------------ Hàm dùng chung
 create or replace function public.who_am_i() returns json
 language plpgsql stable security definer set search_path = '' as $$
 begin
-  if public.is_teacher() then return json_build_object('role', 'teacher'); end if;
+  if public.is_teacher() then
+    return json_build_object('role', 'teacher', 'admin', public.is_admin(), 'userId', auth.uid());
+  end if;
   if public.current_student_id() is not null then return json_build_object('role', 'student'); end if;
   return json_build_object('role', null);
 end $$;
@@ -131,12 +222,81 @@ end $$;
 create or replace function public.set_student_pin(p_student_id text, p_pin text) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
-  if not public.is_teacher() then raise exception 'Chỉ giáo viên được cấp PIN.'; end if;
+  if not public.is_teacher() or not public.my_student(p_student_id) then raise exception 'Chỉ giáo viên của lớp được cấp PIN.'; end if;
   if p_pin !~ '^[0-9]{6}$' then raise exception 'PIN phải gồm 6 chữ số.'; end if;
   insert into public.student_secrets (student_id, pin_hash)
   values (p_student_id, extensions.crypt(p_pin, extensions.gen_salt('bf')))
   on conflict (student_id) do update set pin_hash = excluded.pin_hash, failed = 0, locked_until = null;
   delete from public.student_links where student_id = p_student_id; -- đăng xuất các thiết bị cũ
+end $$;
+
+-- Mã học sinh là duy nhất toàn hệ thống, kể cả lớp mà giáo viên không thấy.
+create or replace function public.next_student_code() returns text
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not public.is_teacher() then raise exception 'Không có quyền.'; end if;
+  return (select 'HS' || case when n < 1000 then lpad(n::text, 3, '0') else n::text end
+          from (select coalesce(max(substring(upper(code) from '^HS([0-9]{1,9})$')::int), 0) + 1 as n from public.students) x);
+end $$;
+
+-- Giao bài giảng (kể cả của người khác) cho lớp của mình; lớp của giáo viên khác giữ nguyên.
+create or replace function public.assign_lesson(p_lesson text, p_class_ids jsonb) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_teacher() then raise exception 'Không có quyền.'; end if;
+  if exists (select 1 from jsonb_array_elements_text(p_class_ids) c(id) where not public.my_class(c.id)) then
+    raise exception 'Bạn chỉ được giao bài cho lớp của mình.';
+  end if;
+  update public.lessons l set "classIds" =
+    (select coalesce(jsonb_agg(x.id), '[]') from (
+       select jsonb_array_elements_text(l."classIds") as id) x where not public.my_class(x.id)) || p_class_ids
+  where l.id = p_lesson;
+end $$;
+
+------------------------------------------------------------------ Quản trị
+create or replace function public.require_admin() returns void
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not public.is_admin() then raise exception 'Chỉ quản trị được thực hiện.'; end if;
+end $$;
+
+create or replace function public.admin_list_teachers() returns json
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform public.require_admin();
+  return (select coalesce(json_agg(json_build_object('userId', t.user_id, 'email', u.email, 'name', t.name, 'role', t.role,
+      'classIds', (select coalesce(json_agg(c.class_id), '[]') from public.class_teachers c where c.user_id = t.user_id))
+      order by t.role, t.created_at), '[]')
+    from public.teachers t join auth.users u on u.id = t.user_id);
+end $$;
+
+-- Tài khoản (email, mật khẩu) tạo ở Supabase; hàm này cấp quyền giáo viên theo email.
+create or replace function public.admin_add_teacher(p_email text, p_name text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare v_id uuid;
+begin
+  perform public.require_admin();
+  select id into v_id from auth.users where lower(email) = lower(trim(p_email));
+  if v_id is null then raise exception 'Chưa có tài khoản với email này. Hãy tạo ở Supabase > Authentication > Users trước.'; end if;
+  insert into public.teachers (user_id, name) values (v_id, trim(p_name))
+  on conflict (user_id) do update set name = excluded.name;
+end $$;
+
+create or replace function public.admin_set_classes(p_user uuid, p_class_ids jsonb) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.require_admin();
+  if not exists (select 1 from public.teachers where user_id = p_user) then raise exception 'Không tìm thấy giáo viên.'; end if;
+  delete from public.class_teachers where user_id = p_user;
+  insert into public.class_teachers (user_id, class_id) select p_user, jsonb_array_elements_text(p_class_ids);
+end $$;
+
+create or replace function public.admin_remove_teacher(p_user uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.require_admin();
+  if exists (select 1 from public.teachers where user_id = p_user and role = 'admin') then raise exception 'Không thể xóa tài khoản quản trị.'; end if;
+  delete from public.teachers where user_id = p_user;
 end $$;
 
 ------------------------------------------------------------------ Học sinh
@@ -318,7 +478,8 @@ do $$
 declare f record;
 begin
   for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace = 'public'::regnamespace
-    and p.proname in ('new_code','is_teacher','current_student_id','who_am_i','set_student_pin','join_class','require_student','student_home','check_photos','submit_assignment','start_exam','submit_exam','public_sections','submit_section') loop
+    and p.proname in ('new_code','is_teacher','current_student_id','who_am_i','set_student_pin','join_class','require_student','student_home','check_photos','submit_assignment','start_exam','submit_exam','public_sections','submit_section','is_admin','my_class','my_student','my_assignment','my_exam','guard_lesson_classes',
+      'next_student_code','assign_lesson','require_admin','admin_list_teachers','admin_add_teacher','admin_set_classes','admin_remove_teacher') loop
     execute format('revoke execute on function %s from public, anon', f.sig);
     execute format('grant execute on function %s to authenticated', f.sig);
   end loop;
@@ -334,7 +495,7 @@ create policy work_upload on storage.objects for insert to authenticated
   with check (bucket_id = 'work' and (storage.foldername(name))[1] = public.current_student_id());
 drop policy if exists work_read on storage.objects;
 create policy work_read on storage.objects for select to authenticated
-  using (bucket_id = 'work' and (public.is_teacher() or (storage.foldername(name))[1] = public.current_student_id()));
+  using (bucket_id = 'work' and ((public.is_teacher() and public.my_student((storage.foldername(name))[1])) or (storage.foldername(name))[1] = public.current_student_id()));
 drop policy if exists work_delete on storage.objects;
 create policy work_delete on storage.objects for delete to authenticated
-  using (bucket_id = 'work' and public.is_teacher());
+  using (bucket_id = 'work' and public.is_admin());

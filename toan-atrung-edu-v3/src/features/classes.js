@@ -1,5 +1,6 @@
 import { html } from '../core/html.js';
 import { db, isCloud } from '../data/db.js';
+import { me } from '../data/session.js';
 import { newCode } from './pins.js';
 import { removeClass } from '../domain/relations.js';
 import { matches, formatDate, compareVietnameseName } from '../domain/format.js';
@@ -35,7 +36,7 @@ export async function classesPage(view, { refresh }) {
       <input type="search" id="q" placeholder="Tìm lớp..." aria-label="Tìm lớp">
       <select id="grade" aria-label="Khối">${options([['', 'Tất cả khối'], ...gradeOptions])}</select>
       <span class="spacer"></span>
-      <button class="btn primary" data-action="add">+ Thêm lớp</button>
+      ${me.admin ? html`<button class="btn primary" data-action="add">+ Thêm lớp</button>` : ''}
     </div>
     <div id="list"></div>`);
 
@@ -51,8 +52,8 @@ export async function classesPage(view, { refresh }) {
         <div class="muted">${c.schedule || 'Chưa có lịch'} · ${c.room || 'Chưa xếp phòng'}</div>
         <div>${students.filter((s) => s.classId === c.id).length} học sinh</div>
         <div class="muted">${c.note}</div>
-        <div class="actions"><a class="btn sm primary" href="#/classes/${c.id}">Chi tiết</a><button class="btn sm" data-action="edit" data-id="${c.id}">Sửa</button><button class="btn sm danger" data-action="del" data-id="${c.id}">Xóa</button></div>
-      </article>`)}</div>` : empty('Không có lớp phù hợp.'));
+        <div class="actions"><a class="btn sm primary" href="#/classes/${c.id}">Chi tiết</a><button class="btn sm" data-action="edit" data-id="${c.id}">Sửa</button>${me.admin ? html`<button class="btn sm danger" data-action="del" data-id="${c.id}">Xóa</button>` : ''}</div>
+      </article>`)}</div>` : empty(me.admin ? 'Không có lớp phù hợp.' : 'Chưa có lớp nào được giao cho bạn.'));
   };
   view.querySelector('#q').addEventListener('input', draw);
   view.querySelector('#grade').addEventListener('change', draw);

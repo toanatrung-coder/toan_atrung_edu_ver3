@@ -1,5 +1,6 @@
 import { html, safeUrl } from '../core/html.js';
 import { db } from '../data/db.js';
+import { canEdit } from '../data/session.js';
 import { matches } from '../domain/format.js';
 import { badge, empty, options, bindActions, formModal, confirmDialog, toast } from '../ui/components.js';
 import { gradeOptions } from './shared.js';
@@ -60,7 +61,7 @@ export async function materialsPage(view, { refresh }) {
         <h3>${m.title}</h3><div class="muted">${m.description}</div><div class="muted">${m.fileName}</div>
         <div class="actions">
           ${materialButtons(m)}
-          <button class="btn sm" data-action="edit" data-id="${m.id}">Sửa</button><button class="btn sm danger" data-action="del" data-id="${m.id}">Xóa</button>
+          ${canEdit(m) ? html`<button class="btn sm" data-action="edit" data-id="${m.id}">Sửa</button><button class="btn sm danger" data-action="del" data-id="${m.id}">Xóa</button>` : ''}
         </div>
       </article>`)}</div>` : empty('Không có học liệu phù hợp.'));
   };

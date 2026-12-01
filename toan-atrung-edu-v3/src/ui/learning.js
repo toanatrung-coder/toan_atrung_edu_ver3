@@ -61,7 +61,7 @@ export function lessonPlayer(view, { lessons, lessonId, sectionId, rows, submit,
     : html`<div class="form-actions" id="complete">${status.bySection.get(section.id)?.done ? badge('Đã học xong', 'success') : html`<button class="btn primary" data-action="finish">Đã học xong</button>`}</div>`;
 
   view.innerHTML = String(html`
-    <div class="toolbar"><a class="btn" href="${backHref}">← ${preview ? 'Quản lý buổi học' : 'Lộ trình'}</a><span class="muted">Buổi ${index + 1} › ${section.title}</span><span class="spacer"></span>
+    <div class="toolbar"><a class="btn" href="${backHref}">← ${preview ? 'Quay lại' : 'Lộ trình'}</a><span class="muted">Buổi ${index + 1} › ${section.title}</span><span class="spacer"></span>
       ${prev ? html`<a class="btn" href="${prev}">‹ Bài trước</a>` : ''}${next ? html`<a class="btn primary" href="${next}">Bài tiếp ›</a>` : ''}</div>
     ${preview ? html`<p class="muted">Đang xem thử: kết quả không được lưu.</p>` : ''}
     <div class="player">
